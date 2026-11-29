@@ -1,22 +1,34 @@
-FROM maven:3.9-eclipse-temurin-17 AS build
+FROM maven:3.9.6-eclipse-temurin-21-alpine AS builder
+
 WORKDIR /build
 
+# Кэширование Maven-зависимостей
 COPY pom.xml .
-RUN mvn -B dependency:go-offline
+RUN mvn dependency:go-offline -B
 
+# Копирование исходников и сборка JAR
 COPY src ./src
-RUN mvn -B clean package
+RUN mvn package -DskipTests && rm -f target/original-*.jar
 
-RUN mvn -B dependency:copy-dependencies -DoutputDirectory=target/lib -DincludeScope=runtime
+# ==============================================================================
+# Stage 2: Runtime (Запуск приложения)
+# ==============================================================================
+FROM eclipse-temurin:21-jre-alpine
 
-FROM eclipse-temurin:17-jre
+WORKDIR /app
 
-COPY --from=build /build/target/link-shortnener-1.0-SNAPSHOT.jar /opt/app/app.jar
-COPY --from=build /build/target/lib /opt/app/lib/
-COPY db /opt/app/db
-COPY docker-entrypoint.sh /usr/local/bin/
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+# Настройка безопасности: создание non-root пользователя
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup \
+  && mkdir -p /app/db \
+  && chown -R appuser:appgroup /app
 
-WORKDIR /data
+# Копирование артефакта из этапа builder с установкой прав
+COPY --from=builder --chown=appuser:appgroup /build/target/*.jar app.jar
 
-ENTRYPOINT ["docker-entrypoint.sh"]
+# Переключение на непривилегированного пользователя
+USER appuser
+
+EXPOSE 8080
+
+# Использование Exec-формы для корректного PID 1
+ENTRYPOINT ["java", "-jar", "app.jar"]

@@ -41,3 +41,5 @@ build/
 
 .env
 db/
+
+dependency-reduced-pom.xml
